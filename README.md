@@ -93,3 +93,111 @@ Resultado esperado: todos os testes do tests/test_banco.py passam (OK).
 Rode o script de verificação de transação: .\\.venv\Scripts\python.exe verificar_ciclo.py
 
 Resultado esperado: exibe a contagem inicial (Itens antes: ...), a mensagem de recusa da chave estrangeira (Recusado: FOREIGN KEY constraint failed) e a contagem final igual à inicial (Itens depois: ...), provando que nenhum registro parcial ficou gravado.
+
+## Banco MySQL
+
+### Requisitos
+
+* **Servidor MySQL 8.4** instalado e em execução (ex.: serviço local na porta `3306`).
+* **Cliente `mysql` no `PATH`** do sistema (para rodar scripts `.sql` via terminal e verificar o banco).
+* **Ambiente Python configurado** com o conector do MySQL listado em `requirements.txt` instalado no ambiente virtual (ex.: `.venv`).
+
+### Preparar o banco (uma vez por máquina)
+
+Com o serviço do MySQL rodando e sabendo a senha do usuário `root`, abra o terminal na raiz do projeto:
+
+1. **Conectar como `root` e criar o usuário da aplicação (`kits_app`) e os bancos (`kits` e `kits_teste`):**
+
+   ```powershell
+   mysql -u root -p
+   ```
+
+2. No prompt mysql>, execute (ajuste a senha conforme o seu ambiente/combinado da turma):
+
+    CREATE USER IF NOT EXISTS 'kits_app'@'localhost' IDENTIFIED BY 'SUA_SENHA_AQUI';
+
+    CREATE DATABASE IF NOT EXISTS kits CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+    CREATE DATABASE IF NOT EXISTS kits_teste CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+    GRANT ALL PRIVILEGES ON kits.* TO 'kits_app'@'localhost';
+
+    GRANT ALL PRIVILEGES ON kits_teste.* TO 'kits_app'@'localhost';
+
+    FLUSH PRIVILEGES;
+
+    EXIT;
+
+3. Criar as tabelas e popular os dados iniciais no banco kits:
+    ```powershell
+    mysql -u kits_app -p kits < sql/mysql/esquema.sql
+
+    mysql -u kits_app -p kits < sql/mysql/dados.sql
+    ```
+
+4. Criar o banco.ini a partir do arquivo de exemplo:
+
+    Copie o arquivo modelo na raiz do projeto e preencha a senha configurada para kits_app:
+
+    ```powershell
+    Copy-Item banco.exemplo.ini banco.ini
+
+    [mysql]
+    host = localhost
+    port = 3306
+    user = kits_app
+    password = SUA_SENHA_AQUI
+    database = kits
+
+    [teste]
+    host = localhost
+    port = 3306
+    user = kits_app
+    password = SUA_SENHA_AQUI
+    database = kits_teste
+    ```
+
+### Como o código usa o banco
+
+conexao_banco (kits/banco.py): abre a conexão com o MySQL usando os parâmetros lidos por ler_config (seção mysql na aplicação e seção teste nos testes), gerencia o ciclo de vida da conexão/cursor com segurança em caso de erro e evita credenciais fixas no código.
+
+Repositório (kits/repositorio.py):
+
+Usa consultas parametrizadas (%s) em inserir_item, buscar_itens e carregar_kit, impedindo quebra de sintaxe por aspas/apóstrofos e SQL injection.
+
+Isola buscas por kit_id e ordena resultados por id.
+
+Traduz os registros do banco para os objetos do domínio (Kit e ItemKit) e levanta LookupError quando um kit não existe.
+
+buscar.py: lê KIT e TRECHO da linha de comando, valida que KIT seja um número inteiro, consulta via conexao_banco e buscar_itens e não contém senha no código.
+
+### Como conferir
+
+1. Recriar os dados do banco kits e rodar os testes unitários:
+
+    ```powershell
+    mysql -u kits_app -p kits < sql/mysql/esquema.sql
+    mysql -u kits_app -p kits < sql/mysql/dados.sql
+    python -m unittest tests/test_repositorio.py
+    ```
+    Resultado esperado: Ran 6 tests ... OK (os 6 testes passam).
+
+2. Testar os relatos na busca (buscar.py):
+
+    Relato 1 (apóstrofo no trecho):
+
+    python buscar.py 1 "D'Avila"
+
+    **Resultado esperado:** `Nenhum item encontrado.` (sem erro de sintaxe do MySQL).
+
+    Relato 2 (tentativa de injeção no trecho):
+
+    python buscar.py 1 "' OR 1=1 -- "
+
+    **Resultado esperado:** `Nenhum item encontrado.` (sem vazar itens de outros kits).
+
+    Busca válida:
+
+    python buscar.py 1 Cabo
+
+    **Resultado esperado:** `(1, 'Cabo', 3)` (ou o registro correspondente no banco recriado).

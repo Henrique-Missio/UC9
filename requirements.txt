@@ -1,1 +1,2 @@
-# Não há dependências externas
+# Dependência para ligar o Python ao MySQL
+mysql-connector-python
