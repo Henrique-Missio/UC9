@@ -8,3 +8,5 @@ INSERT INTO kit (id, nome) VALUES (1, 'Treinamento Redes'), (2, 'Suporte');
 INSERT INTO item (kit_id, nome, quantidade) VALUES (1, 'Cabo', 3);
 
 INSERT INTO item (kit_id, nome, quantidade) VALUES (1, 'Notebook', 2);
+
+INSERT INTO item (kit_id, nome, quantidade) VALUES (2, 'Cabo', 5);

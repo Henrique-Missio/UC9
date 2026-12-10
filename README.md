@@ -201,3 +201,120 @@ buscar.py: lê KIT e TRECHO da linha de comando, valida que KIT seja um número 
     python buscar.py 1 Cabo
 
     **Resultado esperado:** `(1, 'Cabo', 3)` (ou o registro correspondente no banco recriado).
+
+## Retirada e remoção
+
+### Regras
+
+- **Sempre pelo id.** O nome se repete entre kits (há um Cabo no kit 1 e outro no kit 2). Por nome, uma remoção atinge os dois.
+- **Estoque zerado é válido.** O banco aceita `quantidade >= 0`. Retirar tudo deixa o saldo em 0.
+- **Quantidade a retirar:** inteiro maior que zero. Zero, negativo, texto e `bool` são recusados.
+- **Kit com itens é recusado.** Para remover um kit, remova antes os itens dele.
+- **Sem `ON DELETE CASCADE`** na chave `fk_item_kit`. É ela que faz o banco recusar a remoção de um kit com itens.
+
+### Atualizar um banco kits da A08
+
+A migração troca o CHECK da quantidade (de `> 0` para `>= 0`) sem apagar dados. Rode na raiz do projeto:
+
+```bash
+mysql -u root -p kits -e "source sql/mysql/migracao_a09.sql"
+```
+
+Se `mysql` não for reconhecido, use o caminho completo do `mysql.exe` ou o MySQL Workbench.
+
+Confira o resultado:
+
+```sql
+SHOW CREATE TABLE item;
+```
+
+Esperado:
+
+- existe `chk_item_quantidade_nao_negativa CHECK (quantidade >= 0)`;
+- não existe `chk_item_quantidade_positiva`;
+- a linha `fk_item_kit` termina **sem** `ON DELETE CASCADE`.
+
+Se a chave tiver `ON DELETE CASCADE`, troque-a:
+
+```sql
+ALTER TABLE item DROP FOREIGN KEY fk_item_kit;
+ALTER TABLE item ADD CONSTRAINT fk_item_kit FOREIGN KEY (kit_id) REFERENCES kit (id);
+```
+
+A migração pode rodar mais de uma vez. Um banco novo já nasce certo com `sql/mysql/esquema.sql`.
+
+### Como o código garante
+
+Todas as funções estão em `kits/repositorio.py`. Valores sempre vão por parâmetro (`%s`).
+
+- **`retirar(con, item_id, quantidade)`**
+  - Recusa quantidade que não seja inteiro positivo (`QuantidadeInvalida`).
+  - Desconta num único `UPDATE ... SET quantidade = quantidade - %s WHERE id = %s AND quantidade >= %s`. Não lê o saldo para subtrair no Python. Por isso duas retiradas ao mesmo tempo não se perdem.
+  - Nenhuma linha mudou: item inexistente levanta `LookupError`. Saldo insuficiente levanta `QuantidadeInvalida`, e o saldo não muda.
+  - Devolve o saldo novo.
+- **`remover_item(con, item_id)`**
+  - Apaga só a linha daquele id.
+  - Id inexistente levanta `LookupError`.
+- **`remover_kit(con, kit_id)`**
+  - Apaga o kit pelo id.
+  - Se o banco recusar com o erro 1451 (kit com itens), levanta `KitComItens` e o kit continua lá.
+  - Kit inexistente levanta `LookupError`. Outros erros seguem como vieram.
+  - Esta função faz `commit` e `rollback` por conta própria.
+
+### Como conferir
+
+Rode os comandos na raiz do projeto, nesta ordem.
+
+**1. Testes.** Usam o banco `kits_teste`, que eles recriam a cada teste. O banco `kits` não é tocado.
+
+```bash
+python -m unittest tests.test_retirada -v
+```
+
+Esperado: `Ran 7 tests` e `OK`.
+
+**2. Concorrência.** Três técnicos retiram 1 Notebook (item 2) ao mesmo tempo. O script põe o saldo em 2 antes de começar e altera o banco `kits`.
+
+```bash
+python verificar_concorrencia.py
+```
+
+Esperado:
+
+```text
+Saldo antes: 2
+Retiradas aceitas: 2
+Retiradas recusadas: 1
+Saldo depois: 0
+Estoque confere
+```
+
+Se aparecer `ERRO: uma retirada se perdeu`, o desconto não está sendo feito no banco.
+
+**3. Recriar os dados.** O passo 2 deixou o Notebook com 0. Recrie o banco com os dados de exemplo (isso apaga as tabelas `kit` e `item`):
+
+```bash
+mysql -u root -p kits -e "source sql/mysql/esquema.sql"
+mysql -u root -p kits -e "source sql/mysql/dados.sql"
+```
+
+Os dados são: kit 1 com Cabo (id 1, saldo 3) e Notebook (id 2, saldo 2); kit 2 com Cabo (id 3, saldo 5).
+
+**4. Script de linha de comando.** Uso:
+
+```text
+python estoque.py retirar ITEM_ID QUANTIDADE
+python estoque.py remover ITEM_ID
+python estoque.py remover-kit KIT_ID
+```
+
+Rode na ordem, com os dados recém-criados:
+
+| Comando | Resultado esperado |
+|---|---|
+| `python estoque.py retirar 2 5` | `Recusado: Não dá para retirar 5 de Notebook (id 2): há 2 em estoque.` |
+| `python estoque.py retirar 2 1` | Pergunta `Retirar 1? (s/n)`. Responda `s`: `Novo saldo: 1` |
+| `python estoque.py remover 1` | `Removido.` (só o Cabo do kit 1) |
+| `python estoque.py remover-kit 1` | `Recusado: Kit 1 ainda tem itens` |
+| `python estoque.py remover Cabo` | Mostra o uso (nome no lugar de id) |
+| `python estoque.py remover 99` | `Recusado: Item com id 99 não encontrado.` |

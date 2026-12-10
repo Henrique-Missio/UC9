@@ -1,5 +1,7 @@
 """Itens do banco como objetos do domínio (A05). Valores sempre por parâmetro, nunca colados no SQL."""
 from kits.modelo import ItemKit, Kit
+from kits.regras import QuantidadeInvalida
+import mysql.connector
 
 
 def inserir_item(con, kit_id, item):
@@ -66,13 +68,85 @@ def carregar_kit(con, kit_id):
         )
         itens_rows = cursor.fetchall()
 
-        itens = [
-            ItemKit(nome_item, int(quantidade))
-            for _, nome_item, quantidade in itens_rows
-        ]
         kit = Kit(nome_kit)
         for _, nome_item, quantidade in itens_rows:
             kit.adicionar(nome_item, int(quantidade))
         return kit
+    finally:
+        cursor.close()
+        
+
+class KitComItens(Exception):
+    """O kit ainda tem itens, e o banco recusou a remoção."""
+    
+
+def _validar_inteiro_positivo(valor, mensagem="Quantidade deve ser um inteiro positivo."):
+    if isinstance(valor, bool) or not isinstance(valor, int) or valor <= 0:
+        raise QuantidadeInvalida(mensagem)
+
+def retirar(con, item_id, quantidade):
+    # Recuse quantidade que não seja inteiro positivo (QuantidadeInvalida).
+    # Desconte NO BANCO, num UPDATE só, e só se houver saldo. Não leia o saldo para subtrair no Python.
+    # Nenhuma linha mudou: item inexistente (LookupError) ou saldo insuficiente (QuantidadeInvalida).
+    # Devolva o saldo novo.
+    _validar_inteiro_positivo(quantidade)
+
+    cursor = con.cursor()
+    try:
+        cursor.execute(
+            """
+            UPDATE item
+               SET quantidade = quantidade - %s
+             WHERE id = %s
+               AND quantidade >= %s
+            """,
+            (quantidade, item_id, quantidade),
+        )
+
+        if cursor.rowcount == 0:
+            cursor.execute("SELECT 1 FROM item WHERE id = %s", (item_id,))
+            existe = cursor.fetchone() is not None
+            if not existe:
+                raise LookupError(f"Item com id {item_id} não encontrado.")
+            raise QuantidadeInvalida(f"Saldo insuficiente no item {item_id} para retirar {quantidade}.")
+
+        cursor.execute("SELECT quantidade FROM item WHERE id = %s", (item_id,))
+        linha = cursor.fetchone()
+        if linha is None:
+            raise LookupError(f"Item com id {item_id} não encontrado.")
+
+        return int(linha[0])
+    finally:
+        cursor.close()
+
+
+def remover_item(con, item_id):
+    # Apague pelo id. Nenhuma linha apagada: LookupError.
+    cursor = con.cursor()
+    try:
+        cursor.execute("DELETE FROM item WHERE id = %s", (item_id,))
+        if cursor.rowcount == 0:
+            raise LookupError(f"Item com id {item_id} não encontrado.")
+    finally:
+        cursor.close()
+
+
+def remover_kit(con, kit_id):
+    # Apague pelo id. Se o banco recusar porque o kit tem itens (erro 1451), levante KitComItens.
+    # Qualquer outro erro segue como veio. Nenhuma linha apagada: LookupError.
+    cursor = con.cursor()
+    try:
+        cursor.execute("DELETE FROM kit WHERE id = %s", (kit_id,))
+        if cursor.rowcount == 0:
+            raise LookupError(f"Kit com id {kit_id} não encontrado.")
+        con.commit()
+    except mysql.connector.Error as err:
+        con.rollback()
+        if getattr(err, "errno", None) == 1451:
+            raise KitComItens(f"Kit {kit_id} ainda tem itens") from err
+        raise
+    except Exception:
+        con.rollback()
+        raise
     finally:
         cursor.close()
