@@ -150,3 +150,109 @@ def remover_kit(con, kit_id):
         raise
     finally:
         cursor.close()
+
+# Acrescente ao fim do seu kits/repositorio.py da A09.
+
+
+def transferir(con, item_id, kit_destino, quantidade):
+    """Move unidades de um item para outro kit e registra a movimentação.
+
+    Não grava nem desfaz: rode dentro de em_transacao, para que os passos valham juntos ou nenhum valha.
+    Devolve o id do item no kit de destino.
+    """
+    # 1. Recuse quantidade que não seja inteiro positivo (QuantidadeInvalida).
+    # 2. Leia kit, nome e saldo da origem TRAVANDO a linha. Item inexistente: LookupError.
+    #    Destino igual à origem: ValueError. Saldo menor que a quantidade: QuantidadeInvalida.
+    # 3. Desconte da origem.
+    # 4. Procure, travando, o item de mesmo nome no kit de destino: se existe, some nele;
+    #    se não existe, crie. Kit de destino inexistente (erro 1452): LookupError.
+    # 5. Registre a movimentação: origem, destino e quantidade.
+    # Nada de commit, rollback ou CREATE TABLE aqui dentro.
+    
+    _validar_inteiro_positivo(quantidade)
+
+    cursor = con.cursor()
+    try:
+        cursor.execute(
+            """
+            SELECT kit_id, nome, quantidade
+              FROM item
+             WHERE id = %s
+               FOR UPDATE
+            """,
+            (item_id,),
+        )
+        origem_row = cursor.fetchone()
+        if origem_row is None:
+            raise LookupError(
+                f"Item de origem com id {item_id} não encontrado.")
+
+        kit_origem = int(origem_row[0])
+        nome_item = origem_row[1]
+        saldo_origem = int(origem_row[2])
+
+        if kit_destino == kit_origem:
+            raise ValueError(
+                "Kit de destino não pode ser igual ao kit de origem.")
+
+        if saldo_origem < quantidade:
+            raise QuantidadeInvalida(
+                f"Saldo insuficiente no item {item_id}: disponível {saldo_origem}, solicitado {quantidade}."
+            )
+        cursor.execute(
+            """
+            UPDATE item
+               SET quantidade = quantidade - %s
+             WHERE id = %s
+            """,
+            (quantidade, item_id),
+        )
+        cursor.execute(
+            """
+            SELECT id, quantidade
+              FROM item
+             WHERE kit_id = %s AND nome = %s
+             ORDER BY id ASC
+             LIMIT 1
+               FOR UPDATE
+            """,
+            (kit_destino, nome_item),
+        )
+        destino_row = cursor.fetchone()
+
+        if destino_row is not None:
+            destino_id = int(destino_row[0])
+            cursor.execute(
+                """
+                UPDATE item
+                   SET quantidade = quantidade + %s
+                 WHERE id = %s
+                """,
+                (quantidade, destino_id),
+            )
+        else:
+            try:
+                cursor.execute(
+                    """
+                    INSERT INTO item (kit_id, nome, quantidade)
+                    VALUES (%s, %s, %s)
+                    """,
+                    (kit_destino, nome_item, quantidade),
+                )
+                destino_id = int(cursor.lastrowid)
+            except mysql.connector.Error as err:
+                if getattr(err, "errno", None) == 1452:
+                    raise LookupError(
+                        f"Kit de destino com id {kit_destino} não encontrado.") from err
+                raise
+        cursor.execute(
+            """
+            INSERT INTO movimentacao (item_origem_id, item_destino_id, quantidade)
+            VALUES (%s, %s, %s)
+            """,
+            (item_id, destino_id, quantidade),
+        )
+
+        return destino_id
+    finally:
+        cursor.close()

@@ -318,3 +318,75 @@ Rode na ordem, com os dados recém-criados:
 | `python estoque.py remover-kit 1` | `Recusado: Kit 1 ainda tem itens` |
 | `python estoque.py remover Cabo` | Mostra o uso (nome no lugar de id) |
 | `python estoque.py remover 99` | `Recusado: Item com id 99 não encontrado.` |
+
+## Transferência entre kits
+
+### Regras
+
+- **Tudo ou nada (atomicidade):** mover unidades de um item entre kits envolve três passos: descontar o saldo da origem, somar (ou criar) o item de mesmo nome no kit de destino e gravar a linha correspondente na tabela `movimentacao`. Ou os três passos são confirmados juntos (`COMMIT`), ou nenhum efeito permanece no banco (`ROLLBACK`).
+- **Histórico imutável:** toda transferência concluída gera uma linha em `movimentacao` (`item_origem_id`, `item_destino_id`, `quantidade`, `ocorrido_em`), recusando quantidades menores ou iguais a zero pela restrição `chk_movimentacao_quantidade_positiva` (`CHECK (quantidade > 0)`).
+- **Sem comandos de estrutura (DDL) dentro da transação:** comandos como `CREATE TABLE` ou `ALTER TABLE` provocam *commit* implícito no MySQL e quebram o controle transacional; alterações de estrutura ficam restritas aos scripts SQL (`esquema.sql` e `migracao_a10.sql`).
+- **Validações de domínio:** não são permitidas transferências com quantidade não positiva, item de origem inexistente, kit de destino igual ao kit de origem, saldo insuficiente na origem ou kit de destino inexistente.
+
+### Atualizar um banco kits da A09
+
+Para adicionar a tabela `movimentacao` a um banco `kits` já existente da A09 sem apagar os kits e itens cadastrados, execute o script de migração no cliente MySQL:
+
+```sql
+SOURCE sql/mysql/migracao_a10.sql;
+```
+
+Para recriar o banco completo do zero (incluindo kit, item e movimentacao na ordem correta de dependências), execute:
+
+```sql
+SOURCE sql/mysql/esquema.sql;
+SOURCE sql/mysql/dados.sql;
+```
+
+### Como o código garante
+
+em_transacao (kits/banco.py): executa a operação dentro de conexao_banco, confirmando (commit) apenas se tudo terminar sem exceções e desfazendo (rollback) em caso de erro. Se ocorrer um deadlock no MySQL (errno 1213), a transação inteira é executada novamente em uma nova conexão até o limite de tentativas (padrão 3); outros erros (como 1452) e o deadlock da última tentativa são propagados imediatamente.
+
+transferir (kits/repositorio.py): trava as linhas envolvidas com SELECT ... FOR UPDATE antes de decidir ou alterar saldos, evitando condições de corrida (lost updates) em acessos simultâneos. Não executa commit, rollback nem CREATE TABLE internamente, delegando o ciclo transacional a quem chama via em_transacao.
+
+### Como conferir
+
+Com o ambiente virtual ativo e o banco.ini configurado na raiz do projeto:
+
+Rodar a suíte de testes automatizados:
+
+**python -m unittest discover -s tests**
+
+Resultado esperado: todos os testes passam (OK), incluindo os 7 testes de tests/test_transferencia.py (concorrência, rollback em saldo insuficiente, kit inexistente e repetição após deadlock).
+
+Testar concorrência entre dois técnicos (verificar_transferencias.py):
+
+**python verificar_transferencias.py**
+
+Resultado esperado:
+
+Cabos antes: 20
+
+Transferências feitas: 10
+
+Transferências com erro: 0
+
+Cabos depois: 20
+
+Movimentações novas: 10
+
+Total confere
+
+Executar transferências pela linha de comando (transferir.py):
+
+**python transferir.py ITEM_ID KIT_DESTINO QUANTIDADE**
+
+Exemplos com o banco recriado (esquema.sql + dados.sql):
+
+python transferir.py 1 9 1 -> exibe Recusado: Kit de destino com id 9 não encontrado. e mantém o item 1 com saldo 3.
+
+python transferir.py 2 2 3 -> exibe Recusado: Saldo insuficiente no item 2: disponível 2, solicitado 3.
+
+python transferir.py 2 2 2 -> exibe Transferido., zera o item 2 no kit 1 e cria Notebook com quantidade 2 no kit 2.
+
+python transferir.py 1 2 1 -> exibe Uso: python transferir.py ITEM_ID KIT_DESTINO QUANTIDADE.

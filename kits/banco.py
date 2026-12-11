@@ -66,3 +66,27 @@ def conexao_banco(config=None):
         raise
     finally:
         conexao.close()
+
+# Acrescente ao fim do seu kits/banco.py da A08 (mysql.connector e conexao_banco já estão lá).
+
+
+DEADLOCK = 1213
+
+
+def em_transacao(operacao, config=None, tentativas=3):
+    # Rode operacao(con) dentro de um conexao_banco(config) e devolva o que ela devolver:
+    # sem erro, tudo é gravado; com erro, tudo é desfeito.
+    # Se o erro for um deadlock (errno DEADLOCK), o banco já desfez a transação inteira:
+    # rode a operação inteira de novo, numa conexão nova, até completar `tentativas` vezes.
+    # Qualquer outro erro, e o deadlock da última tentativa, seguem como vieram.
+    if tentativas < 1:
+        raise ValueError("O número de tentativas deve ser pelo menos 1.")
+
+    for tentativa in range(1, tentativas + 1):
+        try:
+            with conexao_banco(config) as con:
+                return operacao(con)
+        except mysql.connector.Error as err:
+            if getattr(err, "errno", None) == DEADLOCK and tentativa < tentativas:
+                continue
+            raise
