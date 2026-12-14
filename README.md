@@ -390,3 +390,54 @@ python transferir.py 2 2 3 -> exibe Recusado: Saldo insuficiente no item 2: disp
 python transferir.py 2 2 2 -> exibe Transferido., zera o item 2 no kit 1 e cria Notebook com quantidade 2 no kit 2.
 
 python transferir.py 1 2 1 -> exibe Uso: python transferir.py ITEM_ID KIT_DESTINO QUANTIDADE.
+
+## Janela de itens
+
+Interface desktop feita com `CustomTkinter` para visualizar os itens cadastrados em cada kit de manutenção.
+
+- **O que ela faz hoje:** abre automaticamente no primeiro kit em ordem alfabética, exibe os itens (`Item` e `Quantidade`) em uma tabela com barra de rolagem que acompanha o redimensionamento da janela, atualiza o resumo no rodapé (total de itens e unidades) e permite alternar entre os kits pelo seletor do topo, sempre buscando os dados mais recentes do banco a cada troca.
+- **O que ainda não faz:** o formulário lateral (`Novo item`, com os campos `Nome`, `Quantidade` e o botão `Adicionar`) já está na tela, mas o botão permanece desativado (`disabled`) até a próxima entrega (A12), quando será ligado ao cadastro de novos itens.
+
+### Instalar
+
+Com o ambiente virtual (`.venv`) ativado na raiz do projeto, instale as dependências listadas no `requirements.txt` (incluindo `customtkinter` e `mysql-connector-python`):
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+Certifique-se também de que o arquivo banco.ini na raiz está configurado com as credenciais do MySQL e que os scripts esquema.sql e dados.sql já foram executados no banco kits.
+
+### Abrir
+
+Na raiz do projeto, execute:
+
+**.\\.venv\Scripts\python.exe abrir_janela.py**
+
+### Como o código está organizado
+
+A responsabilidade da interface foi separada do acesso ao banco de dados:
+
+kits/janela.py (JanelaItens): cuida apenas da interface gráfica (CustomTkinter e ttk.Treeview). Não importa nada do MySQL nem conhece SQL; recebe por parâmetro as funções que fornecem a lista de kits e os itens de cada kit.
+
+abrir_janela.py (fontes): faz a ponte entre a janela e o banco de dados. Entrega para JanelaItens as funções kits() e itens(kit_id), abrindo e fechando uma conexão curta via conexao_banco a cada consulta para evitar leituras desatualizadas.
+
+kits/repositorio.py (listar_kits e listar_itens): concentra as consultas SQL parametrizadas que buscam os kits em ordem alfabética e os itens de um kit na ordem de cadastro.
+
+### Como conferir
+
+Para rodar todos os testes do projeto:
+
+**.\\.venv\Scripts\python.exe -m unittest -v**
+
+Os testes da interface estão divididos conforme a necessidade do banco de dados:
+
+Sem MySQL (tests/test_janela.py): roda os 7 testes da JanelaItens usando dados em memória (valida seleção inicial, troca de kit sem duplicar linhas, barra de status, crescimento da lista ao redimensionar a janela, botão Adicionar desativado e estado sem kits).
+
+PowerShell
+.\\.venv\Scripts\python.exe -m unittest tests/test_janela.py -v
+
+Com MySQL (tests/test_fontes.py e demais testes de repositório/transferência): exige o servidor MySQL ativo e o banco kits_teste configurado no banco.ini para recriar as tabelas a cada teste e verificar a integração real com o banco (incluindo a visibilidade de registros gravados por outra conexão).
+
+PowerShell
+.\\.venv\Scripts\python.exe -m unittest tests/test_fontes.py -v

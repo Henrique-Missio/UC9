@@ -256,3 +256,27 @@ def transferir(con, item_id, kit_destino, quantidade):
         return destino_id
     finally:
         cursor.close()
+
+# Acrescente ao fim do seu kits/repositorio.py.
+
+
+def listar_kits(con):
+    """Kits para escolher na janela: [(id, nome)], em ordem alfabética."""
+    cur = con.cursor()
+    try:
+        cur.execute("SELECT id, nome FROM kit ORDER BY nome ASC")
+        return [(int(linha[0]), linha[1]) for linha in cur.fetchall()]
+    finally:
+        cur.close()
+
+def listar_itens(con, kit_id):
+    """Itens de um kit: [(id, nome, quantidade)], na ordem em que foram cadastrados."""
+    cur = con.cursor()
+    try:
+        cur.execute(
+            "SELECT id, nome, quantidade FROM item WHERE kit_id = %s ORDER BY id ASC",
+            (kit_id,),
+        )
+        return [(int(linha[0]), linha[1], int(linha[2])) for linha in cur.fetchall()]
+    finally:
+        cur.close()
