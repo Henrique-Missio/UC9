@@ -1,5 +1,5 @@
 import unittest
-from abrir_janela import fontes
+from abrir_janela import anotar, fontes
 from kits.banco import conexao_banco
 from kits.janela import JanelaItens
 from tests.test_janela import fechar
@@ -42,7 +42,7 @@ class TestFontes(unittest.TestCase):
     # Complete: uma JanelaItens com self.kits e self.itens abre mostrando os itens do kit 1 do banco.
 
     def test_janela_abre_mostrando_itens_do_banco(self):
-        janela = JanelaItens(self.kits, self.itens)
+        janela = JanelaItens(self.kits, self.itens, lambda *_a: None)
         self.addCleanup(fechar, janela)
         janela.update()
 
@@ -50,3 +50,8 @@ class TestFontes(unittest.TestCase):
         linhas = [tuple(janela.lista.item(i, 'values')) for i in janela.lista.get_children()]
         self.assertEqual(linhas, [('Cabo', '5')])
         self.assertEqual(janela.status.cget('text'), '1 item · 5 unidades')
+        
+    def test_janela_mostra_os_itens_do_banco(self):
+        janela = JanelaItens(self.kits, self.itens, anotar)
+        self.addCleanup(fechar, janela)
+        janela.update()

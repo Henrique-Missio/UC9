@@ -441,3 +441,45 @@ Com MySQL (tests/test_fontes.py e demais testes de repositório/transferência):
 
 PowerShell
 .\\.venv\Scripts\python.exe -m unittest tests/test_fontes.py -v
+
+## Cadastro pela janela
+
+### O que já funciona
+
+* O formulário lateral (**Novo item**) valida os campos **Nome** e **Quantidade** usando as regras do domínio (`ItemKit` e `ler_quantidade`) ao clicar em **Adicionar** ou pressionar **Enter** em qualquer um dos campos.
+* Erros nos dois campos são exibidos simultaneamente em vermelho logo abaixo de cada entrada, usando as mensagens exatas do domínio.
+* Digitar qualquer tecla (exceto **Enter**) em um campo apaga imediatamente o erro e o destaque daquele campo, sem apagar o erro do outro.
+* Quando os dados são válidos, o formulário entrega o `ItemKit` ao *callback* `adicionar`, limpa os campos, exibe a confirmação em verde (`Adicionado: <Nome> (<quantidade>).`) e atualiza a lista e o rodapé.
+
+### O que ainda não grava
+
+* Nesta etapa (A12), a janela ainda **não persiste** os novos itens no banco MySQL.
+* Em `abrir_janela.py`, o terceiro argumento passado para `JanelaItens` é a função `anotar(kit_id, item)`, que apenas imprime no terminal `Para gravar no kit <id>: <Nome> (<quantidade>)`.
+* Na próxima etapa (A13), a gravação real será conectada substituindo `anotar` em `abrir_janela.py` pela função de persistência no banco, sem alterar `kits/janela.py`.
+
+### Como a janela fala com o resto
+
+* `kits/janela.py` não importa módulos de banco de dados nem executa SQL; toda a comunicação acontece por funções recebidas no `__init__(listar_kits, listar_itens, adicionar)`.
+* **Contrato de `adicionar(kit_id, item)`:**
+  * **Recebe:** o `kit_id` (`int`) selecionado no topo e um `ItemKit` já validado (com `nome` limpo e `quantidade` inteira maior que zero).
+  * **Aceita:** retorna normalmente quando a operação é concluída.
+  * **Recusa:** pode levantar `LookupError` ou `ValueError` com o motivo da recusa; a janela exibe `Não adicionado: <mensagem>` em vermelho abaixo do botão e preserva o texto digitado nos campos. Outras exceções (defeitos de código) não são escondidas.
+
+### Como conferir
+
+1. **Rodar a suíte de testes automatizados:**
+   ```powershell
+   .\.venv\Scripts\python.exe -m unittest discover -s tests
+   ```
+
+   Confirma que todos os testes (incluindo os 14 testes de tests/test_janela.py) passam.
+
+   Testar manualmente com o MySQL ativo:
+
+   **.\\.venv\Scripts\python.exe abrir_janela.py**
+
+   Provocar os dois erros juntos: deixe Nome em branco (ou só espaços), digite dez (ou 0 / -1) em Quantidade e clique em Adicionar (ou pressione Enter). Os dois rótulos de erro aparecem em vermelho e nada é impresso no terminal.
+
+    Limpar erro ao digitar: digite qualquer caractere em um dos campos e verifique que apenas o erro daquele campo desaparece.
+
+    Cadastro válido: preencha Nome com Alicate e Quantidade com 4, depois clique em Adicionar ou pressione Enter. Os campos são limpos, o aviso Adicionado: Alicate (4). aparece em verde e o terminal exibe Para gravar no kit 1: Alicate (4).
